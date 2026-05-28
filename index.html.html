@@ -1,0 +1,1212 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="description" content="Sistema de Gestión de Minutas del Cuerpo de Bomberos del Municipio Pedraza">
+    <meta name="theme-color" content="#0f172a">
+    <title>Bomberos Pedraza - Control de Minutas</title>
+    
+    <!-- Scripts externos necesarios -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+    <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/10.8.0/firebase-app-compat.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/10.8.0/firebase-auth-compat.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/10.8.0/firebase-firestore-compat.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/html2pdf.js/0.10.1/html2pdf.bundle.min.js"></script>
+</head>
+<body class="bg-slate-950 text-white min-h-screen font-sans antialiased selection:bg-red-600 selection:text-white">
+    <div id="root"></div>
+
+    <script type="text/babel">
+        const { useState, useEffect, useRef, useMemo } = React;
+
+        // ============================================================
+        // CONFIGURACIÓN DE FIREBASE
+        // ============================================================
+        const localFirebaseConfig = {
+            apiKey: "TU_API_KEY",
+            authDomain: "TU_PROYECTO.firebaseapp.com",
+            projectId: "TU_PROYECTO",
+            storageBucket: "TU_PROYECTO.appspot.com",
+            messagingSenderId: "TU_SENDER_ID",
+            appId: "TU_APP_ID"
+        };
+
+        const appId = typeof __app_id !== 'undefined' ? __app_id : 'bomberos-pedraza-app';
+        let firebaseConfig = localFirebaseConfig;
+
+        if (typeof __firebase_config !== 'undefined' && __firebase_config) {
+            try {
+                firebaseConfig = JSON.parse(__firebase_config);
+            } catch(e) {
+                console.error("Error al decodificar __firebase_config:", e);
+            }
+        }
+
+        let app = null;
+        let auth = null;
+        let db = null;
+        let firebaseEnabled = false;
+
+        if (firebaseConfig.apiKey && firebaseConfig.apiKey !== "TU_API_KEY") {
+            try {
+                app = firebase.initializeApp(firebaseConfig);
+                auth = firebase.auth();
+                db = firebase.firestore();
+                firebaseEnabled = true;
+            } catch (error) {
+                console.error("Error al inicializar los servicios de Firebase:", error);
+            }
+        }
+
+        // ============================================================
+        // CATÁLOGO DE SERVICIOS
+        // ============================================================
+        const CATALOGO_SERVICIOS = {
+            "Incendios": [
+                "Incendio Estructural (Industrial)",
+                "Incendio Estructural (Comercial)",
+                "Incendio Estructural (Residencial)",
+                "Incendio de Vehículo",
+                "Incendio Forestal / Vegetación",
+                "Incendio de Basura / Desechos"
+            ],
+            "Accidentes de Tránsito": [
+                "Colisión entre vehículos",
+                "Colisión entre motocicletas",
+                "Colisión vehículo vs motocicleta",
+                "Colisión contra objeto fijo",
+                "Derrape de motocicleta",
+                "Atropello"
+            ],
+            "Atención Prehospitalaria": [
+                "Soporte Básico De Vida",
+                "Verificación De Signos Vitales",
+                "Cuantificación De Presión Arterial",
+                "Nebulización",
+                "Suministro de medicamentos",
+                "Atención de Quemaduras",
+                "Atención de Fracturas / Traumatismos",
+                "Atención de Crisis Hipertensiva"
+            ],
+            "Traslados": [
+                "Traslado Urbano",
+                "Traslado Extracomunal/Estadal",
+                "Traslado Nacional",
+                "Traslado Interhospitalario (Emergencia)",
+                "Traslado de Paciente Crónico / Rutina"
+            ],
+            "Rescate y Salvamento": [
+                "Extricación / Rescate Vehicular",
+                "Rescate Vertical / Cuerdas (Alturas)",
+                "Rescate Acuático / En Ríos y Caños",
+                "Búsqueda y Salvamento de Personas Extraviadas",
+                "Rescate Animal (Fauna Silvestre o Doméstica)"
+            ],
+            "Gestión de Riesgos": [
+                "Inspección Por Análisis De Riesgo",
+                "Inspección De Estructura Colapsada",
+                "Inspección Por Tendido Eléctrico Caído",
+                "Inspección Por Árbol En Condición De Riesgo",
+                "Derrumbes / Deslizamiento",
+                "Inundaciones / Anegaciones"
+            ],
+            "Materiales Peligrosos (MATPEL)": [
+                "Derrame De Productos Químicos",
+                "Eliminación De Peligro Por Derrame De Combustible",
+                "Inspección Por Escape G.L.P.",
+                "Mitigación De Peligro Por Escape De G.L.P."
+            ],
+            "Guardias de Prevención": [
+                "Guardia en Evento Público / Cultural / Recreativo",
+                "Guardia en Estación de Servicio (Suministro de combustible)",
+                "Guardia de Prevención por Alerta Meteorológica"
+            ],
+            "Servicios Generales": [
+                "Despeje de árboles / Riesgo",
+                "Control de enjambres / Animales",
+                "Apertura de vivienda (Emergencia)",
+                "Lavado de calzada (Vía Pública)"
+            ]
+        };
+
+        const ORGANISMOS = [
+            "Policia Nacional Bolivariana",
+            "Policia Estado Barinas",
+            "Guardia Nacional Bolivariana",
+            "CICPC-Socopo",
+            "Proteccion Civil",
+            "Alcaldia Municipio Pedraza",
+            "Cuerpo de Bomberos Municipales Vecinos"
+        ];
+
+        const UNIDADES = [
+            "Unidad 03 VIR (Intervención Rápida)",
+            "Unidad 05 Ambulancia",
+            "Unidad 06 Táctica y Apoyo",
+            "Unidad 07 Cisterna de Combate",
+            "Unidad 04 Moto de Respuesta",
+            "Vehículo Particular Autorizado"
+        ];
+
+        const PARROQUIAS = [
+            "PARROQUIA CIUDAD BOLIVIA",
+            "PARROQUIA JOSE FELIX RIBAS",
+            "PARROQUIA IGNACIO BRICEÑO",
+            "PARROQUIA JOSE ANTONIO PAEZ"
+        ];
+
+        // ============================================================
+        // DASHBOARD ESTADÍSTICO
+        // ============================================================
+        function Dashboard({ minutas }) {
+            const stats = useMemo(() => {
+                const totals = {
+                    total: minutas.length,
+                    categorias: {},
+                    turnos: { 'A': 0, 'B': 0, 'C': 0 },
+                    parroquias: {},
+                    estatus: { 'Culminado': 0, 'En Curso': 0, 'Cancelado / Falsa Alarma': 0 }
+                };
+                minutas.forEach(m => {
+                    totals.categorias[m.categoria] = (totals.categorias[m.categoria] || 0) + 1;
+                    if (totals.turnos[m.turno] !== undefined) totals.turnos[m.turno]++;
+                    totals.parroquias[m.ubicacion] = (totals.parroquias[m.ubicacion] || 0) + 1;
+                    if (m.estatus) {
+                        totals.estatus[m.estatus] = (totals.estatus[m.estatus] || 0) + 1;
+                    }
+                });
+                return totals;
+            }, [minutas]);
+
+            return (
+                <div className="space-y-6">
+                    <h2 className="text-xl font-bold border-b border-slate-800 pb-2 text-red-500 flex items-center gap-2">
+                        📊 Estadísticas Operativas
+                    </h2>
+                    
+                    <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+                        <div className="bg-slate-900 p-4 rounded-xl border border-slate-800 text-center shadow-lg relative overflow-hidden group">
+                            <div className="absolute top-0 left-0 w-1 h-full bg-red-600"></div>
+                            <p className="text-xs text-slate-400 uppercase font-bold tracking-wider">Total Servicios</p>
+                            <p className="text-4xl font-black text-red-500 mt-1">{stats.total}</p>
+                        </div>
+                        <div className="bg-slate-900 p-4 rounded-xl border border-slate-800 text-center shadow-lg relative overflow-hidden">
+                            <div className="absolute top-0 left-0 w-1 h-full bg-sky-400"></div>
+                            <p className="text-xs text-slate-400 uppercase font-bold tracking-wider">Turno A</p>
+                            <p className="text-3xl font-bold text-sky-400 mt-2">{stats.turnos['A']}</p>
+                        </div>
+                        <div className="bg-slate-900 p-4 rounded-xl border border-slate-800 text-center shadow-lg relative overflow-hidden">
+                            <div className="absolute top-0 left-0 w-1 h-full bg-amber-500"></div>
+                            <p className="text-xs text-slate-400 uppercase font-bold tracking-wider">Turno B</p>
+                            <p className="text-3xl font-bold text-amber-500 mt-2">{stats.turnos['B']}</p>
+                        </div>
+                        <div className="bg-slate-900 p-4 rounded-xl border border-slate-800 text-center shadow-lg relative overflow-hidden">
+                            <div className="absolute top-0 left-0 w-1 h-full bg-emerald-500"></div>
+                            <p className="text-xs text-slate-400 uppercase font-bold tracking-wider">Turno C</p>
+                            <p className="text-3xl font-bold text-emerald-500 mt-2">{stats.turnos['C']}</p>
+                        </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+                        {/* Categorías */}
+                        <div className="bg-slate-900 p-5 rounded-xl border border-slate-800 shadow-lg">
+                            <h3 className="text-sm font-bold mb-4 flex items-center gap-2 text-slate-200">
+                                <span className="w-2.5 h-2.5 bg-red-500 rounded-full"></span> Por Categoría General
+                            </h3>
+                            {Object.keys(stats.categorias).length === 0 ? (
+                                <p className="text-slate-500 text-sm py-8 text-center">Sin datos registrados</p>
+                            ) : (
+                                <div className="space-y-3 max-h-72 overflow-y-auto pr-1">
+                                    {Object.entries(stats.categorias).sort((a,b) => b[1]-a[1]).map(([cat, val]) => (
+                                        <div key={cat} className="space-y-1">
+                                            <div className="flex justify-between text-xs">
+                                                <span className="text-slate-300 font-medium">{cat}</span>
+                                                <span className="font-bold text-red-400">{val} ({((val/stats.total)*100).toFixed(1)}%)</span>
+                                            </div>
+                                            <div className="w-full bg-slate-950 h-2 rounded-full overflow-hidden">
+                                                <div className="bg-gradient-to-r from-red-600 to-amber-500 h-full" style={{ width: `${(val / stats.total) * 100}%` }}></div>
+                                            </div>
+                                        </div>
+                                    ))}
+                                </div>
+                            )}
+                        </div>
+
+                        {/* Parroquias */}
+                        <div className="bg-slate-900 p-5 rounded-xl border border-slate-800 shadow-lg">
+                            <h3 className="text-sm font-bold mb-4 flex items-center gap-2 text-slate-200">
+                                <span className="w-2.5 h-2.5 bg-emerald-500 rounded-full"></span> Distribución Territorial (Parroquias)
+                            </h3>
+                            <div className="space-y-3">
+                                {PARROQUIAS.map(p => {
+                                    const val = stats.parroquias[p] || 0;
+                                    const pct = stats.total > 0 ? ((val / stats.total) * 100).toFixed(1) : 0;
+                                    return (
+                                        <div key={p} className="space-y-1">
+                                            <div className="flex justify-between text-xs">
+                                                <span className="text-slate-300 font-medium">{p.replace("PARROQUIA ", "")}</span>
+                                                <span className="font-bold text-emerald-400">{val} ({pct}%)</span>
+                                            </div>
+                                            <div className="w-full bg-slate-950 h-2 rounded-full overflow-hidden">
+                                                <div className="bg-emerald-600 h-full" style={{ width: `${pct}%` }}></div>
+                                            </div>
+                                        </div>
+                                    );
+                                })}
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            );
+        }
+
+        // ============================================================
+        // COMPONENTE PRINCIPAL (APP)
+        // ============================================================
+        function App() {
+            const [activeTab, setActiveTab] = useState('formulario');
+            const [minutas, setMinutas] = useState([]);
+            const [menuUnidades, setMenuUnidades] = useState(false);
+            const [menuOrganismos, setMenuOrganismos] = useState(false);
+            const [notificacion, setNotificacion] = useState({ mensaje: '', tipo: 'success', visible: false });
+            
+            const [filtroTexto, setFiltroTexto] = useState('');
+            const [filtroCategoria, setFiltroCategoria] = useState('Todas');
+            const [filtroParroquia, setFiltroParroquia] = useState('Todas');
+            
+            const [minutaSeleccionada, setMinutaSeleccionada] = useState(null);
+            const [minutaEliminarConfirm, setMinutaEliminarConfirm] = useState(null);
+            const [editId, setEditId] = useState(null); // Para el modo edición
+
+            const [user, setUser] = useState(null);
+            const [comprimiendo, setComprimiendo] = useState(false);
+
+            const menuUnidadesRef = useRef(null);
+            const menuOrganismosRef = useRef(null);
+
+            const initialFormState = {
+                fecha: new Date().toISOString().split('T')[0],
+                turno: 'A',
+                funcionario: '', // Mapeado a Comandante del Evento
+                reporta: '', // Mapeado a Reporta
+                categoria: 'Incendios',
+                subcategoria: 'Incendio Estructural (Industrial)',
+                ubicacion: PARROQUIAS[0],
+                direccion: '',
+                cuadrantePaz: '',
+                horaSalida: '',
+                horaLlegada: '',
+                horaRegreso: '',
+                estatus: 'Culminado',
+                unidades: [],
+                organismos: [],
+                observaciones: '', // Mapeado a Resumen Narrativo
+                hipotesis: '', // Mapeado a Hipótesis
+                imagenes: [] // Base64 comprimidas
+            };
+
+            const [form, setForm] = useState(initialFormState);
+
+            useEffect(() => {
+                if (!firebaseEnabled) return;
+                const initAuth = async () => {
+                    try {
+                        if (typeof __initial_auth_token !== 'undefined' && __initial_auth_token) {
+                            await auth.signInWithCustomToken(__initial_auth_token);
+                        } else {
+                            await auth.signInAnonymously();
+                        }
+                    } catch (e) {
+                        console.error("Fallo de autenticación Firebase:", e);
+                    }
+                };
+                initAuth();
+                
+                const unsubscribe = auth.onAuthStateChanged((usr) => {
+                    setUser(usr);
+                });
+                return () => unsubscribe();
+            }, []);
+
+            useEffect(() => {
+                if (!firebaseEnabled || !user) return;
+                const minutasRef = db.collection('artifacts').doc(appId).collection('public').doc('data').collection('minutas');
+                
+                const unsubscribe = minutasRef.onSnapshot((snapshot) => {
+                    const data = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
+                    data.sort((a, b) => new Date(b.fecha) - new Date(a.fecha));
+                    setMinutas(data);
+                }, (error) => {
+                    console.error("Error cargando tiempo real de firestore:", error);
+                    mostrarNotificacion("Error al enlazar con base de datos remota", "error");
+                });
+
+                return () => unsubscribe();
+            }, [user]);
+
+            useEffect(() => {
+                const subcategorias = CATALOGO_SERVICIOS[form.categoria] || [];
+                // Evitamos reiniciar la subcategoría si ya coincide en modo de carga o edición.
+                if (!subcategorias.includes(form.subcategoria)) {
+                    setForm(prev => ({ ...prev, subcategoria: subcategorias[0] || '' }));
+                }
+            }, [form.categoria]);
+
+            // Cierre de menús contextuales al hacer clic fuera
+            useEffect(() => {
+                function handleClickOutside(e) {
+                    if (menuUnidadesRef.current && !menuUnidadesRef.current.contains(e.target)) setMenuUnidades(false);
+                    if (menuOrganismosRef.current && !menuOrganismosRef.current.contains(e.target)) setMenuOrganismos(false);
+                }
+                document.addEventListener("mousedown", handleClickOutside);
+                return () => document.removeEventListener("mousedown", handleClickOutside);
+            }, []);
+
+            const mostrarNotificacion = (mensaje, tipo = 'success') => {
+                setNotificacion({ mensaje, tipo, visible: true });
+                setTimeout(() => setNotificacion(prev => ({ ...prev, visible: false })), 3500);
+            };
+
+            // Compresión de fotos en cliente (reducción balanceada para guardado Base64)
+            const procesarImagenes = (e) => {
+                const files = Array.from(e.target.files);
+                if (form.imagenes.length + files.length > 4) {
+                    mostrarNotificacion("Máximo 4 imágenes por reporte de servicio", "error");
+                    return;
+                }
+                setComprimiendo(true);
+                let procesados = 0;
+
+                files.forEach(file => {
+                    const reader = new FileReader();
+                    reader.readAsDataURL(file);
+                    reader.onload = (event) => {
+                        const img = new Image();
+                        img.src = event.target.result;
+                        img.onload = () => {
+                            const canvas = document.createElement('canvas');
+                            const MAX_WIDTH = 500;
+                            const scaleSize = MAX_WIDTH / img.width;
+                            canvas.width = MAX_WIDTH;
+                            canvas.height = img.height * scaleSize;
+                            const ctx = canvas.getContext('2d');
+                            ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+                            
+                            // Compresión a JPEG de calidad media (0.55) para optimizar firestore/localStorage
+                            const base64Str = canvas.toDataURL('image/jpeg', 0.55);
+                            
+                            setForm(prev => ({
+                                ...prev,
+                                imagenes: [...prev.imagenes, base64Str]
+                            }));
+
+                            procesados++;
+                            if (procesados === files.length) {
+                                setComprimiendo(false);
+                                mostrarNotificacion("Imágenes optimizadas correctamente");
+                            }
+                        };
+                    };
+                });
+            };
+
+            const removerImagen = (index) => {
+                setForm(prev => ({
+                    ...prev,
+                    imagenes: prev.imagenes.filter((_, i) => i !== index)
+                }));
+            };
+
+            // Copiar al portapapeles con fallback robusto para iframe
+            const copiarAlPortapapeles = (texto) => {
+                const inputTemp = document.createElement("textarea");
+                inputTemp.value = texto;
+                document.body.appendChild(inputTemp);
+                inputTemp.select();
+                try {
+                    document.execCommand('copy');
+                    mostrarNotificacion("¡Texto de la minuta copiado con formato oficial!");
+                } catch (err) {
+                    mostrarNotificacion("Error al intentar copiar el texto", "error");
+                }
+                document.body.removeChild(inputTemp);
+            };
+
+            // Formato estructurado oficial del Sistema Nacional de Gestión de Riesgo
+            const compartirMinuta = (minuta) => {
+                const comisiones = [
+                    ...(minuta.unidades || []),
+                    ...(minuta.organismos || [])
+                ].join(', ') || 'NINGUNA';
+
+                const formatoTexto = `SISTEMA NACIONAL DE GESTIÓN DE RIESGO
+
+REDAN: Los Llanos 
+
+ZOEDAN: Barinas 
+
+MUNICIPIO: PEDRAZA
+
+PARROQUIA: ${minuta.ubicacion ? minuta.ubicacion.replace("PARROQUIA ", "") : 'N/R'}
+
+FECHA: ${minuta.fecha ? minuta.fecha.split('-').reverse().join('/') : 'N/R'}
+
+HORA DE SALIDA: ${minuta.horaSalida ? minuta.horaSalida + ' HRS' : 'N/R'}
+HORA DE LLEGADA AL SITIO: ${minuta.horaLlegada ? minuta.horaLlegada + ' HRS' : 'N/R'}
+HORA DE RETORNO: ${minuta.horaRegreso ? minuta.horaRegreso + ' HRS' : 'N/R'}
+
+DIRECCIÓN: ${minuta.direccion || 'N/R'}
+
+CUADRANTE DE PAZ: ${minuta.cuadrantePaz || 'N/R'}
+
+
+TIPO DE SERVICIO: ${minuta.categoria} - ${minuta.subcategoria}
+
+
+RESUMEN:
+${minuta.observaciones || 'Sin novedades adicionales.'}
+
+
+
+COMISIONES PRESENTES: ${comisiones}
+
+
+ESTATUS: ${minuta.estatus || 'N/R'}
+
+HIPOTESIS: ${minuta.hipotesis || 'N/R'}
+
+COMANDANTE DEL EVENTO: ${minuta.funcionario || 'N/R'}
+
+REPORTA: ${minuta.reporta || 'N/R'}
+
+"DISCIPLINA Y ABNEGACIÓN"
+
+CUERPO DE BOMBEROS DEL MUNICIPIO PEDRAZA ESTADO BARINAS. TCNEL (B) ANBG. ALBARRAN ALEXI 1ER COMANDANTE.`;
+
+                copiarAlPortapapeles(formatoTexto);
+            };
+
+            // Descargar minuta en PDF institucional
+            const descargarPDF = (minuta) => {
+                mostrarNotificacion("Generando documento oficial...");
+                const element = document.getElementById(`pdf-render-template-${minuta.id}`);
+                
+                // Mostrar temporalmente para el renderizador
+                element.classList.remove('hidden');
+                
+                const opciones = {
+                    margin: [10, 10, 10, 10],
+                    filename: `Reporte_BomberosPedraza_${minuta.fecha}_Turno_${minuta.turno}.pdf`,
+                    image: { type: 'jpeg', quality: 0.98 },
+                    html2canvas: { scale: 2, useCORS: true, backgroundColor: '#ffffff' },
+                    jsPDF: { unit: 'mm', format: 'letter', orientation: 'portrait' }
+                };
+
+                html2pdf().from(element).set(opciones).save().then(() => {
+                    element.classList.add('hidden');
+                    mostrarNotificacion("Documento PDF descargado.");
+                }).catch(err => {
+                    console.error("Error compilando PDF:", err);
+                    element.classList.add('hidden');
+                    mostrarNotificacion("Error al compilar el formato PDF", "error");
+                });
+            };
+
+            // Guardar o Actualizar Minuta
+            const guardarMinuta = async (e) => {
+                e.preventDefault();
+                if (!form.funcionario || !form.direccion || !form.reporta) {
+                    mostrarNotificacion("Complete todos los campos requeridos (*)", "error");
+                    return;
+                }
+
+                if (firebaseEnabled && user) {
+                    try {
+                        const minutasRef = db.collection('artifacts').doc(appId).collection('public').doc('data').collection('minutas');
+                        if (editId) {
+                            // Actualización
+                            await minutasRef.doc(editId).update({
+                                ...form,
+                                ultActualizacion: firebase.firestore.FieldValue.serverTimestamp()
+                            });
+                            mostrarNotificacion("Minuta actualizada correctamente");
+                        } else {
+                            // Guardado nuevo
+                            await minutasRef.add({
+                                ...form,
+                                timestamp: firebase.firestore.FieldValue.serverTimestamp()
+                            });
+                            mostrarNotificacion("Minuta archivada correctamente");
+                        }
+                        cancelarEdicion();
+                        setActiveTab('lista');
+                    } catch (err) {
+                        console.error("Error guardando:", err);
+                        mostrarNotificacion("Fallo en la sincronización remota", "error");
+                    }
+                } else {
+                    // Manejo local (Failsafe)
+                    if (editId) {
+                        setMinutas(prev => prev.map(m => m.id === editId ? { ...form, id: editId } : m));
+                        mostrarNotificacion("Minuta local modificada");
+                    } else {
+                        const localData = { ...form, id: 'local_' + Date.now() };
+                        setMinutas(prev => [localData, ...prev]);
+                        mostrarNotificacion("Guardado de respaldo local activo");
+                    }
+                    cancelarEdicion();
+                    setActiveTab('lista');
+                }
+            };
+
+            const activarEdicion = (minuta) => {
+                setForm({
+                    fecha: minuta.fecha,
+                    turno: minuta.turno,
+                    funcionario: minuta.funcionario,
+                    reporta: minuta.reporta || '',
+                    categoria: minuta.categoria,
+                    subcategoria: minuta.subcategoria,
+                    ubicacion: minuta.ubicacion,
+                    direccion: minuta.direccion,
+                    cuadrantePaz: minuta.cuadrantePaz || '',
+                    horaSalida: minuta.horaSalida || '',
+                    horaLlegada: minuta.horaLlegada || '',
+                    horaRegreso: minuta.horaRegreso || '',
+                    estatus: minuta.estatus || 'Culminado',
+                    unidades: minuta.unidades || [],
+                    organismos: minuta.organismos || [],
+                    observaciones: minuta.observaciones || '',
+                    hipotesis: minuta.hipotesis || '',
+                    imagenes: minuta.imagenes || []
+                });
+                setEditId(minuta.id);
+                setActiveTab('formulario');
+                mostrarNotificacion("Cargando datos para modificar");
+            };
+
+            const cancelarEdicion = () => {
+                setEditId(null);
+                setForm(initialFormState);
+            };
+
+            const eliminarMinuta = async (id) => {
+                if (firebaseEnabled && user && !id.startsWith('local_')) {
+                    try {
+                        await db.collection('artifacts').doc(appId).collection('public').doc('data').collection('minutas').doc(id).delete();
+                        mostrarNotificacion("Registro eliminado permanentemente del servidor");
+                    } catch (e) {
+                        mostrarNotificacion("Error al intentar suprimir el registro", "error");
+                    }
+                } else {
+                    setMinutas(prev => prev.filter(m => m.id !== id));
+                    mostrarNotificacion("Registro borrado del espacio local");
+                }
+                setMinutaEliminarConfirm(null);
+            };
+
+            const toggleUnidad = (unidad) => {
+                setForm(prev => {
+                    const yaEsta = prev.unidades.includes(unidad);
+                    return {
+                        ...prev,
+                        unidades: yaEsta ? prev.unidades.filter(u => u !== unidad) : [...prev.unidades, unidad]
+                    };
+                });
+            };
+
+            const toggleOrganismo = (org) => {
+                setForm(prev => {
+                    const yaEsta = prev.organismos.includes(org);
+                    return {
+                        ...prev,
+                        organismos: yaEsta ? prev.organismos.filter(o => o !== org) : [...prev.organismos, org]
+                    };
+                });
+            };
+
+            const minutasFiltradas = useMemo(() => {
+                return minutas.filter(m => {
+                    const matchTexto = 
+                        m.direccion?.toLowerCase().includes(filtroTexto.toLowerCase()) || 
+                        m.funcionario?.toLowerCase().includes(filtroTexto.toLowerCase()) ||
+                        m.reporta?.toLowerCase().includes(filtroTexto.toLowerCase()) ||
+                        m.observaciones?.toLowerCase().includes(filtroTexto.toLowerCase()) ||
+                        m.subcategoria?.toLowerCase().includes(filtroTexto.toLowerCase());
+                    const matchCat = filtroCategoria === 'Todas' || m.categoria === filtroCategoria;
+                    const matchParr = filtroParroquia === 'Todas' || m.ubicacion === filtroParroquia;
+                    return matchTexto && matchCat && matchParr;
+                });
+            }, [minutas, filtroTexto, filtroCategoria, filtroParroquia]);
+
+            return (
+                <div className="max-w-6xl mx-auto p-4 md:p-6 pb-20 relative">
+                    
+                    {/* Alertas dinámicas */}
+                    {notificacion.visible && (
+                        <div className={`fixed bottom-6 right-6 z-50 px-5 py-3 rounded-xl shadow-2xl transition-all duration-300 transform scale-100 flex items-center gap-3 border ${
+                            notificacion.tipo === 'success' 
+                            ? 'bg-slate-900 border-emerald-500/50 text-emerald-400' 
+                            : 'bg-slate-900 border-red-500/50 text-red-400'
+                        }`}>
+                            <span className="text-lg">{notificacion.tipo === 'success' ? '✅' : '🚨'}</span>
+                            <span className="text-xs font-semibold uppercase tracking-wider">{notificacion.mensaje}</span>
+                        </div>
+                    )}
+
+                    {/* Encabezado */}
+                    <header className="flex flex-col md:flex-row items-center justify-between mb-8 pb-4 border-b border-slate-800">
+                        <div className="flex items-center gap-4 mb-4 md:mb-0">
+                            <div className="w-14 h-14 bg-red-600 rounded-full flex items-center justify-center shadow-[0_0_20px_rgba(220,38,38,0.5)] border border-red-500 animate-pulse">
+                                <span className="font-black text-2xl text-white">🚒</span>
+                            </div>
+                            <div>
+                                <h1 className="text-xl font-black text-white uppercase tracking-tight flex items-center gap-1.5">
+                                    Bomberos <span className="text-red-500">Pedraza</span>
+                                </h1>
+                                <p className="text-[10px] text-slate-400 font-bold uppercase tracking-widest">
+                                    SISTEMA NACIONAL DE GESTIÓN DE RIESGO
+                                </p>
+                            </div>
+                        </div>
+                        
+                        <div className="flex bg-slate-900 rounded-xl p-1 border border-slate-800 shadow-inner w-full md:w-auto overflow-x-auto">
+                            <button onClick={() => { setActiveTab('formulario'); }} className={`flex-1 md:flex-none px-4 py-2 rounded-lg text-xs font-bold transition-all ${activeTab === 'formulario' ? 'bg-red-600 text-white shadow-md' : 'text-slate-400 hover:text-white'}`}>
+                                {editId ? '📝 Editando Minuta' : '➕ Nueva Minuta'}
+                            </button>
+                            <button onClick={() => { setActiveTab('lista'); }} className={`flex-1 md:flex-none px-4 py-2 rounded-lg text-xs font-bold transition-all ${activeTab === 'lista' ? 'bg-red-600 text-white shadow-md' : 'text-slate-400 hover:text-white'}`}>
+                                📋 Historial ({minutas.length})
+                            </button>
+                            <button onClick={() => { setActiveTab('estadisticas'); }} className={`flex-1 md:flex-none px-4 py-2 rounded-lg text-xs font-bold transition-all ${activeTab === 'estadisticas' ? 'bg-red-600 text-white shadow-md' : 'text-slate-400 hover:text-white'}`}>
+                                📊 Estadísticas
+                            </button>
+                        </div>
+                    </header>
+
+                    {/* Contenido de la Sección Activa */}
+                    <main>
+                        {activeTab === 'formulario' && (
+                            <form onSubmit={guardarMinuta} className="bg-slate-900/40 border border-slate-800 rounded-2xl p-5 md:p-6 shadow-xl space-y-6">
+                                <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+                                    
+                                    {/* BLOQUE IZQUIERDO: Incidentes e Identificación */}
+                                    <div className="space-y-4">
+                                        <h3 className="text-xs font-bold text-red-500 uppercase tracking-widest border-b border-slate-800 pb-2 flex items-center gap-2">
+                                            🚨 Identificación e Incidentes
+                                        </h3>
+                                        
+                                        <div className="grid grid-cols-2 gap-4">
+                                            <div>
+                                                <label className="text-[10px] uppercase tracking-wider font-bold text-slate-400 block mb-1">Fecha del Suceso *</label>
+                                                <input type="date" value={form.fecha} onChange={e => setForm({...form, fecha: e.target.value})} required className="w-full bg-slate-950 border border-slate-800 rounded-lg p-2.5 text-sm text-white focus:border-red-500 outline-none" />
+                                            </div>
+                                            <div>
+                                                <label className="text-[10px] uppercase tracking-wider font-bold text-slate-400 block mb-1">Turno / Guardia *</label>
+                                                <select value={form.turno} onChange={e => setForm({...form, turno: e.target.value})} className="w-full bg-slate-950 border border-slate-800 rounded-lg p-2.5 text-sm text-white focus:border-red-500 outline-none">
+                                                    <option value="A">Guardia A</option>
+                                                    <option value="B">Guardia B</option>
+                                                    <option value="C">Guardia C</option>
+                                                </select>
+                                            </div>
+                                        </div>
+
+                                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                                            <div>
+                                                <label className="text-[10px] uppercase tracking-wider font-bold text-slate-400 block mb-1">Comandante del Evento *</label>
+                                                <input type="text" value={form.funcionario} onChange={e => setForm({...form, funcionario: e.target.value})} required placeholder="Ej: Dist. Juan Rojas" className="w-full bg-slate-950 border border-slate-800 rounded-lg p-2.5 text-sm text-white focus:border-red-500 outline-none" />
+                                            </div>
+                                            <div>
+                                                <label className="text-[10px] uppercase tracking-wider font-bold text-slate-400 block mb-1">Funcionario que Reporta *</label>
+                                                <input type="text" value={form.reporta} onChange={e => setForm({...form, reporta: e.target.value})} required placeholder="Ej: Sgto. Pedro Pérez" className="w-full bg-slate-950 border border-slate-800 rounded-lg p-2.5 text-sm text-white focus:border-red-500 outline-none" />
+                                            </div>
+                                        </div>
+
+                                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                                            <div>
+                                                <label className="text-[10px] uppercase tracking-wider font-bold text-slate-400 block mb-1">Categoría General</label>
+                                                <select value={form.categoria} onChange={e => setForm({...form, categoria: e.target.value})} className="w-full bg-slate-950 border border-slate-800 rounded-lg p-2.5 text-xs text-white focus:border-red-500 outline-none">
+                                                    {Object.keys(CATALOGO_SERVICIOS).map(c => <option key={c} value={c}>{c}</option>)}
+                                                </select>
+                                            </div>
+                                            <div>
+                                                <label className="text-[10px] uppercase tracking-wider font-bold text-slate-400 block mb-1">Tipo de Evento Específico</label>
+                                                <select value={form.subcategoria} onChange={e => setForm({...form, subcategoria: e.target.value})} className="w-full bg-slate-950 border border-slate-800 rounded-lg p-2.5 text-xs text-white focus:border-red-500 outline-none">
+                                                    {(CATALOGO_SERVICIOS[form.categoria] || []).map(s => <option key={s} value={s}>{s}</option>)}
+                                                </select>
+                                            </div>
+                                        </div>
+
+                                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                                            <div>
+                                                <label className="text-[10px] uppercase tracking-wider font-bold text-slate-400 block mb-1">Parroquia Jurisdiccional *</label>
+                                                <select value={form.ubicacion} onChange={e => setForm({...form, ubicacion: e.target.value})} className="w-full bg-slate-950 border border-slate-800 rounded-lg p-2.5 text-xs text-white focus:border-red-500 outline-none">
+                                                    {PARROQUIAS.map(p => <option key={p} value={p}>{p}</option>)}
+                                                </select>
+                                            </div>
+                                            <div>
+                                                <label className="text-[10px] uppercase tracking-wider font-bold text-slate-400 block mb-1">Cuadrante de Paz</label>
+                                                <input type="text" value={form.cuadrantePaz} onChange={e => setForm({...form, cuadrantePaz: e.target.value})} placeholder="Ej: Cuadrante N° 02" className="w-full bg-slate-950 border border-slate-800 rounded-lg p-2.5 text-xs text-white focus:border-red-500 outline-none" />
+                                            </div>
+                                        </div>
+
+                                        <div>
+                                            <label className="text-[10px] uppercase tracking-wider font-bold text-slate-400 block mb-1">Dirección Exacta y Puntos de Referencia *</label>
+                                            <textarea rows="2" value={form.direccion} onChange={e => setForm({...form, direccion: e.target.value})} required placeholder="Escriba la calle, avenida, número de casa, local..." className="w-full bg-slate-950 border border-slate-800 rounded-lg p-2.5 text-xs text-white focus:border-red-500 outline-none resize-none" />
+                                        </div>
+                                    </div>
+
+                                    {/* BLOQUE DERECHO: Cronometría y Estado */}
+                                    <div className="space-y-4">
+                                        <h3 className="text-xs font-bold text-red-500 uppercase tracking-widest border-b border-slate-800 pb-2 flex items-center gap-2">
+                                            ⏱️ Cronometría y Estado
+                                        </h3>
+
+                                        <div className="grid grid-cols-3 gap-2">
+                                            <div>
+                                                <label className="text-[9px] uppercase tracking-wider font-bold text-slate-400 block mb-1">Hora de Salida (24h)</label>
+                                                <input type="time" value={form.horaSalida} onChange={e => setForm({...form, horaSalida: e.target.value})} className="w-full bg-slate-950 border border-slate-800 rounded-lg p-2 text-xs text-white focus:border-red-500 outline-none" />
+                                            </div>
+                                            <div>
+                                                <label className="text-[9px] uppercase tracking-wider font-bold text-slate-400 block mb-1">Llegada al Sitio (24h)</label>
+                                                <input type="time" value={form.horaLlegada} onChange={e => setForm({...form, horaLlegada: e.target.value})} className="w-full bg-slate-950 border border-slate-800 rounded-lg p-2 text-xs text-white focus:border-red-500 outline-none" />
+                                            </div>
+                                            <div>
+                                                <label className="text-[9px] uppercase tracking-wider font-bold text-slate-400 block mb-1">Hora de Retorno (24h)</label>
+                                                <input type="time" value={form.horaRegreso} onChange={e => setForm({...form, horaRegreso: e.target.value})} className="w-full bg-slate-950 border border-slate-800 rounded-lg p-2 text-xs text-white focus:border-red-500 outline-none" />
+                                            </div>
+                                        </div>
+
+                                        <div className="grid grid-cols-2 gap-4">
+                                            <div>
+                                                <label className="text-[10px] uppercase tracking-wider font-bold text-slate-400 block mb-1">Estatus del Servicio</label>
+                                                <select value={form.estatus} onChange={e => setForm({...form, estatus: e.target.value})} className="w-full bg-slate-950 border border-slate-800 rounded-lg p-2.5 text-sm text-white focus:border-red-500 outline-none">
+                                                    <option value="Culminado">Culminado</option>
+                                                    <option value="En Curso">En Curso</option>
+                                                    <option value="Cancelado / Falsa Alarma">Cancelado / Falsa Alarma</option>
+                                                </select>
+                                            </div>
+                                            <div>
+                                                <label className="text-[10px] uppercase tracking-wider font-bold text-slate-400 block mb-1">Hipótesis / Causa Probable</label>
+                                                <input type="text" value={form.hipotesis} onChange={e => setForm({...form, hipotesis: e.target.value})} placeholder="Ej: Cortocircuito eléctrico" className="w-full bg-slate-950 border border-slate-800 rounded-lg p-2.5 text-xs text-white focus:border-red-500 outline-none" />
+                                            </div>
+                                        </div>
+
+                                        {/* Recursos y Apoyo */}
+                                        <div className="grid grid-cols-2 gap-4">
+                                            {/* Unidades asignadas */}
+                                            <div className="relative" ref={menuUnidadesRef}>
+                                                <label className="text-[10px] uppercase tracking-wider font-bold text-slate-400 block mb-1">Unidades en Escena</label>
+                                                <button type="button" onClick={() => setMenuUnidades(!menuUnidades)} className="w-full bg-slate-950 border border-slate-800 rounded-lg p-2.5 text-xs text-white focus:border-red-500 outline-none text-left flex justify-between items-center">
+                                                    <span className="truncate">{form.unidades.length > 0 ? `${form.unidades.length} Unidas` : 'Seleccionar'}</span>
+                                                    <span>▼</span>
+                                                </button>
+                                                {menuUnidades && (
+                                                    <div className="absolute z-10 w-full mt-1 bg-slate-900 border border-slate-800 rounded-lg shadow-xl p-2 max-h-48 overflow-y-auto space-y-1">
+                                                        {UNIDADES.map(u => (
+                                                            <div key={u} onClick={() => toggleUnidad(u)} className={`p-2 rounded cursor-pointer text-xs flex justify-between items-center transition-all ${form.unidades.includes(u) ? 'bg-red-600/20 text-red-400 border border-red-500/30' : 'hover:bg-slate-800 text-slate-300'}`}>
+                                                                <span>{u}</span>
+                                                                {form.unidades.includes(u) && <span>✓</span>}
+                                                            </div>
+                                                        ))}
+                                                    </div>
+                                                )}
+                                            </div>
+
+                                            {/* Apoyo Interinstitucional */}
+                                            <div className="relative" ref={menuOrganismosRef}>
+                                                <label className="text-[10px] uppercase tracking-wider font-bold text-slate-400 block mb-1">Apoyo / Organismos</label>
+                                                <button type="button" onClick={() => setMenuOrganismos(!menuOrganismos)} className="w-full bg-slate-950 border border-slate-800 rounded-lg p-2.5 text-xs text-white focus:border-red-500 outline-none text-left flex justify-between items-center">
+                                                    <span className="truncate">{form.organismos.length > 0 ? `${form.organismos.length} Apoyos` : 'Seleccionar'}</span>
+                                                    <span>▼</span>
+                                                </button>
+                                                {menuOrganismos && (
+                                                    <div className="absolute z-10 w-full mt-1 bg-slate-900 border border-slate-800 rounded-lg shadow-xl p-2 max-h-48 overflow-y-auto space-y-1">
+                                                        {ORGANISMOS.map(o => (
+                                                            <div key={o} onClick={() => toggleOrganismo(o)} className={`p-2 rounded cursor-pointer text-xs flex justify-between items-center transition-all ${form.organismos.includes(o) ? 'bg-indigo-600/20 text-indigo-400 border border-indigo-500/30' : 'hover:bg-slate-800 text-slate-300'}`}>
+                                                                <span>{o}</span>
+                                                                {form.organismos.includes(o) && <span>✓</span>}
+                                                            </div>
+                                                        ))}
+                                                    </div>
+                                                )}
+                                            </div>
+                                        </div>
+
+                                        {/* Evidencias fotográficas */}
+                                        <div>
+                                            <label className="text-[10px] uppercase tracking-wider font-bold text-slate-400 block mb-1">Evidencias Fotográficas (Máx. 4)</label>
+                                            <div className="flex gap-2 items-center">
+                                                <input type="file" multiple accept="image/*" onChange={procesarImagenes} className="hidden" id="subida-imagenes" disabled={comprimiendo} />
+                                                <label htmlFor="subida-imagenes" className="bg-slate-950 hover:bg-slate-900 border border-slate-800 px-4 py-2 rounded-xl text-xs font-bold cursor-pointer transition-all flex items-center gap-2">
+                                                    📷 {comprimiendo ? 'Comprimiendo...' : 'Subir Imágenes'}
+                                                </label>
+                                                <span className="text-[10px] text-slate-500">{form.imagenes.length} de 4 cargadas</span>
+                                            </div>
+                                            <div className="grid grid-cols-4 gap-2 mt-2">
+                                                {form.imagenes.map((base64, idx) => (
+                                                    <div key={idx} className="relative aspect-video rounded-lg overflow-hidden border border-slate-800 group">
+                                                        <img src={base64} className="object-cover w-full h-full" alt="Evidencia" />
+                                                        <button type="button" onClick={() => removerImagen(idx)} className="absolute top-1 right-1 bg-red-600 text-white w-4 h-4 rounded-full flex items-center justify-center text-[8px] font-bold shadow-lg">✕</button>
+                                                    </div>
+                                                ))}
+                                            </div>
+                                        </div>
+                                    </div>
+                                </div>
+
+                                {/* Descripción / observaciones detalladas */}
+                                <div>
+                                    <label className="text-[10px] uppercase tracking-wider font-bold text-slate-400 block mb-1">Resumen Narrativo del Suceso *</label>
+                                    <textarea rows="4" value={form.observaciones} onChange={e => setForm({...form, observaciones: e.target.value})} required placeholder="Escriba el relato cronológico detallado de las novedades, lesionados, recursos aplicados y situación encontrada..." className="w-full bg-slate-950 border border-slate-800 rounded-lg p-3 text-xs text-white focus:border-red-500 outline-none" />
+                                </div>
+
+                                {/* Botones de Envío */}
+                                <div className="flex gap-3 justify-end border-t border-slate-800 pt-4">
+                                    {editId && (
+                                        <button type="button" onClick={cancelarEdicion} className="px-5 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-white text-xs font-bold transition-all">
+                                            Cancelar Edición
+                                        </button>
+                                    )}
+                                    <button type="submit" disabled={comprimiendo} className="px-6 py-2.5 rounded-xl bg-red-600 hover:bg-red-700 text-white text-xs font-black uppercase tracking-wider shadow-lg shadow-red-600/35 transition-all">
+                                        {editId ? '✓ Guardar Cambios' : '💾 Registrar Minuta Oficial'}
+                                    </button>
+                                </div>
+                            </form>
+                        )}
+
+                        {activeTab === 'lista' && (
+                            <div className="space-y-6">
+                                {/* Barra de búsqueda y filtrado */}
+                                <div className="grid grid-cols-1 md:grid-cols-4 gap-4 bg-slate-900/60 border border-slate-800 p-4 rounded-xl shadow-lg">
+                                    <div className="col-span-1 md:col-span-2">
+                                        <label className="text-[10px] uppercase tracking-wider font-bold text-slate-400 block mb-1">Buscar por funcionario, reporte o dirección</label>
+                                        <input type="text" placeholder="Escriba palabra clave..." value={filtroTexto} onChange={e => setFiltroTexto(e.target.value)} className="w-full bg-slate-950 border border-slate-800 rounded-lg p-2 text-xs text-white focus:border-red-500 outline-none" />
+                                    </div>
+                                    <div>
+                                        <label className="text-[10px] uppercase tracking-wider font-bold text-slate-400 block mb-1">Categoría</label>
+                                        <select value={filtroCategoria} onChange={e => setFiltroCategoria(e.target.value)} className="w-full bg-slate-950 border border-slate-800 rounded-lg p-2 text-xs text-white focus:border-red-500 outline-none">
+                                            <option value="Todas">Todas las categorías</option>
+                                            {Object.keys(CATALOGO_SERVICIOS).map(c => <option key={c} value={c}>{c}</option>)}
+                                        </select>
+                                    </div>
+                                    <div>
+                                        <label className="text-[10px] uppercase tracking-wider font-bold text-slate-400 block mb-1">Parroquia</label>
+                                        <select value={filtroParroquia} onChange={e => setFiltroParroquia(e.target.value)} className="w-full bg-slate-950 border border-slate-800 rounded-lg p-2 text-xs text-white focus:border-red-500 outline-none">
+                                            <option value="Todas">Todas las Parroquias</option>
+                                            {PARROQUIAS.map(p => <option key={p} value={p}>{p}</option>)}
+                                        </select>
+                                    </div>
+                                </div>
+
+                                {/* Listado de registros */}
+                                {minutasFiltradas.length === 0 ? (
+                                    <div className="text-center py-16 bg-slate-900/10 rounded-2xl border border-dashed border-slate-800">
+                                        <span className="text-4xl">📭</span>
+                                        <h3 className="text-sm font-bold mt-2 text-slate-400">No hay minutas registradas</h3>
+                                        <p className="text-[10px] text-slate-500">Intente modificando sus filtros de búsqueda o añada un nuevo reporte de servicio.</p>
+                                    </div>
+                                ) : (
+                                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                                        {minutasFiltradas.map(m => (
+                                            <div key={m.id} className="bg-slate-900/40 border border-slate-800 rounded-2xl p-4 shadow-lg hover:border-slate-700 transition-all flex flex-col justify-between">
+                                                
+                                                {/* Header de tarjeta */}
+                                                <div>
+                                                    <div className="flex justify-between items-start gap-2 mb-3">
+                                                        <span className="bg-slate-950 text-[9px] font-black uppercase tracking-wider text-slate-400 px-2 py-1 rounded">
+                                                            📅 {m.fecha.split('-').reverse().join('/')}
+                                                        </span>
+                                                        <span className={`text-[9px] font-black uppercase tracking-wider px-2.5 py-1 rounded ${
+                                                            m.estatus === 'Culminado' ? 'bg-emerald-600/10 text-emerald-400 border border-emerald-500/20' : 
+                                                            m.estatus === 'En Curso' ? 'bg-red-600/10 text-red-400 border border-red-500/20 animate-pulse' : 
+                                                            'bg-slate-600/10 text-slate-400 border border-slate-500/20'
+                                                        }`}>
+                                                            {m.estatus || 'Culminado'}
+                                                        </span>
+                                                    </div>
+
+                                                    <h4 className="text-xs font-bold text-red-500 uppercase tracking-wide truncate">{m.categoria}</h4>
+                                                    <h3 className="text-sm font-black text-white leading-tight mt-0.5">{m.subcategoria}</h3>
+                                                    
+                                                    <div className="text-xs text-slate-400 mt-2 space-y-1">
+                                                        <p className="flex items-center gap-1.5"><span className="text-slate-500">📍</span> <span className="truncate">{m.ubicacion.replace("PARROQUIA ", "")} {m.cuadrantePaz ? ` - ${m.cuadrantePaz}` : ''}</span></p>
+                                                        <p className="text-[11px] line-clamp-2 italic text-slate-300">"{m.direccion}"</p>
+                                                        <div className="text-[11px] grid grid-cols-2 gap-1 mt-1 text-slate-400">
+                                                            <p>👨‍🚒 Mando: <span className="text-white font-semibold">{m.funcionario}</span></p>
+                                                            <p>📝 Reporta: <span className="text-white font-semibold">{m.reporta || 'N/R'}</span></p>
+                                                        </div>
+                                                    </div>
+                                                </div>
+
+                                                {/* Acciones y Footer */}
+                                                <div className="border-t border-slate-800/60 mt-4 pt-3 flex items-center justify-between">
+                                                    <span className="text-[9px] text-slate-500 font-bold uppercase">G.O. {m.turno}</span>
+                                                    <div className="flex gap-2">
+                                                        <button onClick={() => setMinutaSeleccionada(m)} className="bg-slate-800 hover:bg-slate-700 text-slate-200 p-1.5 rounded-lg text-xs font-bold transition-all" title="Ver detalle completo">
+                                                            👁️ Ver
+                                                        </button>
+                                                        <button onClick={() => compartirMinuta(m)} className="bg-slate-800 hover:bg-slate-700 text-slate-200 p-1.5 rounded-lg text-xs font-bold transition-all" title="Copiar minuta formateada">
+                                                            📋 Compartir
+                                                        </button>
+                                                        <button onClick={() => descargarPDF(m)} className="bg-red-900/30 hover:bg-red-900/50 text-red-400 border border-red-900/50 p-1.5 rounded-lg text-xs font-bold transition-all" title="Descargar PDF Oficial">
+                                                            📄 PDF
+                                                        </button>
+                                                        <button onClick={() => activarEdicion(m)} className="bg-blue-900/30 hover:bg-blue-900/50 text-blue-400 border border-blue-900/50 p-1.5 rounded-lg text-xs font-bold transition-all" title="Editar">
+                                                            ✏️
+                                                        </button>
+                                                        <button onClick={() => setMinutaEliminarConfirm(m.id)} className="bg-slate-950 hover:bg-red-900 text-red-500 p-1.5 rounded-lg text-xs font-bold transition-all" title="Eliminar registro">
+                                                            🗑️
+                                                        </button>
+                                                    </div>
+                                                </div>
+
+                                                {/* ========================================================== */}
+                                                {/* PLANTILLA DE PDF OCULTA - FORMATO HOMOLOGADO SNGR */}
+                                                {/* ========================================================== */}
+                                                <div id={`pdf-render-template-${m.id}`} className="hidden bg-white text-slate-950 p-10 font-serif leading-relaxed text-xs">
+                                                    <div className="border-4 double border-slate-900 p-6">
+                                                        
+                                                        {/* Membrete institucional */}
+                                                        <div className="text-center mb-6 space-y-1">
+                                                            <p className="font-bold uppercase text-[10px]">República Bolivariana de Venezuela</p>
+                                                            <p className="font-bold uppercase text-[11px] text-red-700">SISTEMA NACIONAL DE GESTIÓN DE RIESGO</p>
+                                                            <div className="grid grid-cols-2 gap-4 text-center text-[9px] uppercase font-bold text-slate-800 mt-2">
+                                                                <p className="border border-slate-400 p-1">REDAN: LOS LLANOS</p>
+                                                                <p className="border border-slate-400 p-1">ZOEDAN: BARINAS</p>
+                                                            </div>
+                                                            <h2 className="text-base font-black uppercase text-slate-900 mt-4 tracking-tight">CUERPO DE BOMBEROS DEL MUNICIPIO PEDRAZA ESTADO BARINAS</h2>
+                                                            <p className="text-[9px] font-mono text-slate-500">Ref ID: {m.id}</p>
+                                                        </div>
+
+                                                        <hr className="border-slate-400 my-4" />
+
+                                                        {/* Matriz de Datos del Suceso */}
+                                                        <div className="grid grid-cols-2 gap-4 mb-4 text-[10px]">
+                                                            <div className="space-y-1.5">
+                                                                <p><strong>MUNICIPIO:</strong> PEDRAZA</p>
+                                                                <p><strong>PARROQUIA:</strong> {m.ubicacion ? m.ubicacion.replace("PARROQUIA ", "") : 'N/R'}</p>
+                                                                <p><strong>FECHA:</strong> {m.fecha.split('-').reverse().join('/')}</p>
+                                                                <p><strong>CUADRANTE DE PAZ:</strong> {m.cuadrantePaz || 'N/R'}</p>
+                                                            </div>
+                                                            <div className="space-y-1.5">
+                                                                <p><strong>HORA DE SALIDA:</strong> {m.horaSalida ? m.horaSalida + ' HRS' : 'N/R'}</p>
+                                                                <p><strong>HORA DE LLEGADA AL SITIO:</strong> {m.horaLlegada ? m.horaLlegada + ' HRS' : 'N/R'}</p>
+                                                                <p><strong>HORA DE RETORNO:</strong> {m.horaRegreso ? m.horaRegreso + ' HRS' : 'N/R'}</p>
+                                                                <p><strong>ESTATUS:</strong> {m.estatus}</p>
+                                                            </div>
+                                                        </div>
+
+                                                        <div className="border border-slate-300 p-2 rounded mb-4 text-[10px]">
+                                                            <p><strong>DIRECCIÓN:</strong> {m.direccion}</p>
+                                                        </div>
+
+                                                        <div className="border border-slate-300 p-2 rounded mb-4 text-[10px]">
+                                                            <p><strong>TIPO DE SERVICIO:</strong> {m.categoria} - {m.subcategoria}</p>
+                                                        </div>
+
+                                                        {/* Narrativa del hecho */}
+                                                        <div className="mb-4">
+                                                            <h3 className="font-bold uppercase text-[9px] text-slate-600 border-b border-slate-300 pb-1 mb-2">RESUMEN:</h3>
+                                                            <p className="text-justify leading-relaxed text-[11px] text-slate-800 whitespace-pre-line">{m.observaciones}</p>
+                                                        </div>
+
+                                                        {/* Comisiones, hipótesis y mandos */}
+                                                        <div className="grid grid-cols-2 gap-4 mb-6 text-[10px]">
+                                                            <div className="space-y-1">
+                                                                <p><strong>COMISIONES PRESENTES:</strong></p>
+                                                                <p className="font-bold text-slate-700">
+                                                                    {[...(m.unidades || []), ...(m.organismos || [])].join(', ') || 'NINGUNA'}
+                                                                </p>
+                                                            </div>
+                                                            <div className="space-y-1">
+                                                                <p><strong>HIPOTESIS:</strong> {m.hipotesis || 'N/R'}</p>
+                                                                <p><strong>COMANDANTE DEL EVENTO:</strong> {m.funcionario}</p>
+                                                                <p><strong>REPORTA:</strong> {m.reporta || 'N/R'}</p>
+                                                            </div>
+                                                        </div>
+
+                                                        {/* Evidencias si existen */}
+                                                        {m.imagenes?.length > 0 && (
+                                                            <div className="mb-8 page-break-before">
+                                                                <h3 className="font-bold uppercase text-[9px] text-slate-600 border-b border-slate-300 pb-1 mb-2">ANEXOS FOTOGRÁFICOS</h3>
+                                                                <div className="grid grid-cols-2 gap-4">
+                                                                    {m.imagenes.map((base64, idx) => (
+                                                                        <div key={idx} className="border border-slate-300 p-1 rounded">
+                                                                            <img src={base64} className="w-full h-24 object-cover" alt="Anexo" />
+                                                                        </div>
+                                                                    ))}
+                                                                </div>
+                                                            </div>
+                                                        )}
+
+                                                        {/* Firmas oficiales del formato homologado */}
+                                                        <div className="text-center mt-12 pt-10 border-t border-slate-300">
+                                                            <p className="font-bold text-xs italic">"DISCIPLINA Y ABNEGACIÓN"</p>
+                                                            <p className="font-bold text-[9px] uppercase mt-2 text-slate-700">
+                                                                CUERPO DE BOMBEROS DEL MUNICIPIO PEDRAZA ESTADO BARINAS.
+                                                            </p>
+                                                            <p className="font-bold text-[10px] text-red-700 uppercase">
+                                                                TCNEL (B) ANBG. ALBARRAN ALEXI - 1ER COMANDANTE
+                                                            </p>
+                                                        </div>
+
+                                                    </div>
+                                                </div>
+
+                                            </div>
+                                        ))}
+                                    </div>
+                                )}
+                            </div>
+                        )}
+
+                        {activeTab === 'estadisticas' && (
+                            <div className="bg-slate-900/30 border border-slate-800 rounded-2xl p-6 shadow-xl">
+                                <Dashboard minutas={minutas} />
+                            </div>
+                        )}
+                    </main>
+
+                    {/* MODAL DETALLE DE MINUTA */}
+                    {minutaSeleccionada && (
+                        <div className="fixed inset-0 bg-black/85 backdrop-blur-sm flex items-center justify-center p-4 z-50">
+                            <div className="bg-slate-900 border border-slate-800 rounded-3xl p-5 md:p-6 max-w-2xl w-full max-h-[85vh] overflow-y-auto space-y-4">
+                                <div className="flex justify-between items-start gap-3 border-b border-slate-800 pb-3">
+                                    <div>
+                                        <span className="bg-slate-950 text-slate-400 text-[10px] font-black uppercase tracking-widest px-2 py-1 rounded">
+                                            {minutaSeleccionada.fecha.split('-').reverse().join('/')} - G.O. {minutaSeleccionada.turno}
+                                        </span>
+                                        <h2 className="text-lg font-black text-white mt-1 leading-tight">{minutaSeleccionada.subcategoria}</h2>
+                                    </div>
+                                    <button onClick={() => setMinutaSeleccionada(null)} className="text-slate-400 hover:text-white bg-slate-950 px-3 py-1.5 rounded-xl text-xs font-bold">✕ Cerrar</button>
+                                </div>
+
+                                <div className="space-y-3 text-xs text-slate-300">
+                                    <div className="grid grid-cols-3 gap-4 bg-slate-950 p-3 rounded-xl border border-slate-800/80">
+                                        <div>
+                                            <p className="text-[9px] uppercase tracking-wider text-slate-500 font-bold">Jurisdicción</p>
+                                            <p className="font-bold text-white text-xs mt-0.5">{minutaSeleccionada.ubicacion}</p>
+                                        </div>
+                                        <div>
+                                            <p className="text-[9px] uppercase tracking-wider text-slate-500 font-bold">Cuadrante de Paz</p>
+                                            <p className="font-bold text-white text-xs mt-0.5">{minutaSeleccionada.cuadrantePaz || 'N/R'}</p>
+                                        </div>
+                                        <div>
+                                            <p className="text-[9px] uppercase tracking-wider text-slate-500 font-bold">Hipótesis</p>
+                                            <p className="font-bold text-white text-xs mt-0.5">{minutaSeleccionada.hipotesis || 'N/R'}</p>
+                                        </div>
+                                    </div>
+
+                                    <div>
+                                        <p className="text-[9px] uppercase tracking-wider text-slate-500 font-bold mb-1">Dirección del suceso</p>
+                                        <p className="bg-slate-950 p-2.5 rounded-lg border border-slate-800/80 italic text-white">"{minutaSeleccionada.direccion}"</p>
+                                    </div>
+
+                                    <div className="grid grid-cols-3 gap-2 text-center bg-slate-950 p-3 rounded-xl border border-slate-800/80">
+                                        <div>
+                                            <span className="block text-[8px] uppercase text-slate-500 font-bold">Hora de Salida</span>
+                                            <span className="font-mono text-sm font-bold text-red-400">{minutaSeleccionada.horaSalida ? minutaSeleccionada.horaSalida + ' HRS' : 'N/R'}</span>
+                                        </div>
+                                        <div>
+                                            <span className="block text-[8px] uppercase text-slate-500 font-bold">Llegada al Sitio</span>
+                                            <span className="font-mono text-sm font-bold text-red-400">{minutaSeleccionada.horaLlegada ? minutaSeleccionada.horaLlegada + ' HRS' : 'N/R'}</span>
+                                        </div>
+                                        <div>
+                                            <span className="block text-[8px] uppercase text-slate-500 font-bold">Hora de Retorno</span>
+                                            <span className="font-mono text-sm font-bold text-red-400">{minutaSeleccionada.horaRegreso ? minutaSeleccionada.horaRegreso + ' HRS' : 'N/R'}</span>
+                                        </div>
+                                    </div>
+
+                                    <div className="grid grid-cols-2 gap-4 bg-slate-950 p-3 rounded-xl border border-slate-800/80">
+                                        <div>
+                                            <p className="text-[9px] uppercase tracking-wider text-slate-500 font-bold">Comandante del Evento</p>
+                                            <p className="font-bold text-white text-xs mt-0.5">{minutaSeleccionada.funcionario}</p>
+                                        </div>
+                                        <div>
+                                            <p className="text-[9px] uppercase tracking-wider text-slate-500 font-bold">Funcionario que Reporta</p>
+                                            <p className="font-bold text-white text-xs mt-0.5">{minutaSeleccionada.reporta || 'N/R'}</p>
+                                        </div>
+                                    </div>
+
+                                    <div className="grid grid-cols-2 gap-3">
+                                        <div className="bg-slate-950 p-3 rounded-xl border border-slate-800/80">
+                                            <p className="text-[9px] uppercase tracking-wider text-slate-500 font-bold mb-1">Unidades bomberiles</p>
+                                            <p className="font-bold text-white">{minutaSeleccionada.unidades?.length > 0 ? minutaSeleccionada.unidades.join(', ') : 'Ninguna registrada'}</p>
+                                        </div>
+                                        <div className="bg-slate-950 p-3 rounded-xl border border-slate-800/80">
+                                            <p className="text-[9px] uppercase tracking-wider text-slate-500 font-bold mb-1">Apoyo externo</p>
+                                            <p className="font-bold text-white">{minutaSeleccionada.organismos?.length > 0 ? minutaSeleccionada.organismos.join(', ') : 'Sin apoyo externo'}</p>
+                                        </div>
+                                    </div>
+
+                                    <div>
+                                        <p className="text-[9px] uppercase tracking-wider text-slate-500 font-bold mb-1">Resumen del Suceso</p>
+                                        <div className="bg-slate-950 p-3.5 rounded-xl border border-slate-800/80 max-h-40 overflow-y-auto leading-relaxed text-slate-200 whitespace-pre-line">
+                                            {minutaSeleccionada.observaciones}
+                                        </div>
+                                    </div>
+
+                                    {minutaSeleccionada.imagenes?.length > 0 && (
+                                        <div>
+                                            <p className="text-[9px] uppercase tracking-wider text-slate-500 font-bold mb-2">Evidencias Fotográficas</p>
+                                            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                                                {minutaSeleccionada.imagenes.map((imgStr, i) => (
+                                                    <a key={i} href={imgStr} target="_blank" rel="noopener noreferrer" className="aspect-video rounded-lg overflow-hidden border border-slate-800 block">
+                                                        <img src={imgStr} className="object-cover w-full h-full hover:scale-105 transition-all" alt="Evidencia" />
+                                                    </a>
+                                                ))}
+                                            </div>
+                                        </div>
+                                    )}
+                                </div>
+
+                                <div className="flex gap-2 justify-end border-t border-slate-800 pt-3">
+                                    <button onClick={() => { descargarPDF(minutaSeleccionada); }} className="bg-red-600 hover:bg-red-700 text-white px-4 py-2 rounded-xl text-xs font-bold transition-all">📄 Descargar PDF Oficial</button>
+                                    <button onClick={() => { compartirMinuta(minutaSeleccionada); }} className="bg-slate-950 hover:bg-slate-800 text-slate-300 px-4 py-2 rounded-xl text-xs font-bold border border-slate-800 transition-all">📋 Copiar Formato Oficial</button>
+                                </div>
+                            </div>
+                        </div>
+                    )}
+
+                    {/* CONFIRMACIÓN DE BORRADO */}
+                    {minutaEliminarConfirm && (
+                        <div className="fixed inset-0 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4 z-50">
+                            <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 max-w-sm w-full text-center space-y-4">
+                                <span className="text-3xl">⚠️</span>
+                                <h3 className="text-sm font-black uppercase text-white tracking-wide">¿Eliminar registro de minuta?</h3>
+                                <p className="text-xs text-slate-400">Esta acción es permanente y eliminará la minuta operativa oficial de la base de datos.</p>
+                                <div className="flex gap-2 justify-center">
+                                    <button onClick={() => setMinutaEliminarConfirm(null)} className="px-4 py-2 rounded-xl bg-slate-950 hover:bg-slate-800 text-xs font-bold transition-all">Cancelar</button>
+                                    <button onClick={() => eliminarMinuta(minutaEliminarConfirm)} className="px-4 py-2 rounded-xl bg-red-600 hover:bg-red-700 text-white text-xs font-bold transition-all">Sí, Eliminar</button>
+                                </div>
+                            </div>
+                        </div>
+                    )}
+
+                    {}
+                    {/* SECCIÓN DE CRÉDITOS Y LOGO DEL DISEÑADOR */}
+                    <footer className="mt-16 pt-8 border-t border-slate-900 flex flex-col items-center justify-center gap-2 text-slate-500 text-xs">
+                        <div className="flex items-center gap-2 bg-slate-900/30 px-4 py-2 rounded-full border border-slate-800/50 shadow-inner hover:border-red-500/20 transition-all duration-300 group">
+                            <span className="text-red-500 text-xs animate-pulse">⚡</span>
+                            <span className="text-[9px] sm:text-[10px] tracking-widest uppercase text-slate-400">
+                                DISEÑO & DESARROLLO POR <span className="text-white font-black group-hover:text-red-500 transition-colors duration-300">JHON LÓPEZ</span>
+                            </span>
+                        </div>
+                        <p className="text-[9px] text-slate-600 uppercase tracking-widest font-bold">
+                            Cuerpo de Bomberos del Municipio Pedraza © 2026
+                        </p>
+                    </footer>
+
+                </div>
+            );
+        }
+
+        const root = ReactDOM.createRoot(document.getElementById('root'));
+        root.render(<App />);
+    </script>
+</body>
+</html>
